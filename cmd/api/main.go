@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,18 +10,26 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/db"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/messaging"
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 )
 
-func buildRouter() http.Handler {
+func buildRouter(metricsHandler http.Handler, metrics *observability.Metrics) http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery())
+	r.Use(otelgin.Middleware("kycflow-api"))
 
 	r.GET("/health", func(c *gin.Context) {
+		metrics.QueueDepth.WithLabelValues("kyc_submitted").Set(0)
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+
+	r.GET("/metrics", gin.WrapH(metricsHandler))
 
 	return r
 }
@@ -31,7 +38,26 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := observability.NewLogger()
+
+	if endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); endpoint != "" {
+		shutdown, err := observability.InitTracer(ctx, "kycflow-api", endpoint)
+		if err != nil {
+			logger.ErrorContext(ctx, "tracer init failed", "error", err)
+			os.Exit(1)
+		}
+		defer func() {
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutdownCancel()
+			if err := shutdown(shutdownCtx); err != nil {
+				logger.ErrorContext(shutdownCtx, "tracer shutdown failed", "error", err)
+			}
+		}()
+	}
+
+	reg := prometheus.NewRegistry()
+	metrics := observability.NewMetrics(reg)
+	metricsHandler := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
 
 	pgDSN := mustEnv("DATABASE_URL")
 	pool, err := db.ConnectPostgres(ctx, pgDSN)
@@ -65,7 +91,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         ":8080",
-		Handler:      buildRouter(),
+		Handler:      buildRouter(metricsHandler, metrics),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,

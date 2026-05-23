@@ -5,10 +5,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 )
 
+func newTestRouter() http.Handler {
+	reg := prometheus.NewRegistry()
+	metrics := observability.NewMetrics(reg)
+	return buildRouter(promhttp.HandlerFor(reg, promhttp.HandlerOpts{}), metrics)
+}
+
 func TestHealthEndpoint(t *testing.T) {
-	router := buildRouter()
+	router := newTestRouter()
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
