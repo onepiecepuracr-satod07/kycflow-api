@@ -16,10 +16,11 @@ import (
 
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/db"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/messaging"
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/middleware"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 )
 
-func buildRouter(metricsHandler http.Handler, metrics *observability.Metrics) http.Handler {
+func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observability.Metrics) http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(otelgin.Middleware("kycflow-api"))
@@ -30,6 +31,20 @@ func buildRouter(metricsHandler http.Handler, metrics *observability.Metrics) ht
 	})
 
 	r.GET("/metrics", gin.WrapH(metricsHandler))
+
+	kyc := r.Group("/api/v1/kyc")
+	kyc.Use(middleware.AuthMiddleware(jwtSecret))
+	kyc.Use(middleware.RequireRole("user"))
+	kyc.GET("/ping", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"message": "kyc ok"})
+	})
+
+	admin := r.Group("/api/v1/admin")
+	admin.Use(middleware.AuthMiddleware(jwtSecret))
+	admin.Use(middleware.RequireRole("reviewer"))
+	admin.GET("/ping", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"message": "admin ok"})
+	})
 
 	return r
 }
@@ -89,9 +104,11 @@ func main() {
 	}
 	defer amqpConn.Close()
 
+	jwtSecret := mustEnv("JWT_SECRET")
+
 	srv := &http.Server{
 		Addr:         ":8080",
-		Handler:      buildRouter(metricsHandler, metrics),
+		Handler:      buildRouter(jwtSecret, metricsHandler, metrics),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
