@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	queueName    = "kyc.submitted"
 	exchangeName = "kyc_events"
-	consumerTag  = "review-consumer"
+
+	queueSubmitted = "kyc.submitted"
+	queueApproved  = "kyc.approved"
+	queueRejected  = "kyc.rejected"
 )
 
 func main() {
@@ -46,46 +48,70 @@ func main() {
 
 	repo := kyc.NewRepository(pool)
 	rc := consumer.NewReviewConsumer(repo)
+	nc := consumer.NewNotificationConsumer(logger)
 
-	deliveries, ch, err := subscribe(amqpConn)
+	reviewDeliveries, reviewCh, err := subscribeQueue(amqpConn, queueSubmitted, kyc.RoutingKeyKYCSubmitted, "review-consumer")
 	if err != nil {
-		logger.ErrorContext(ctx, "subscribe failed", "error", err)
+		logger.ErrorContext(ctx, "subscribe failed", "queue", queueSubmitted, "error", err)
 		os.Exit(1)
 	}
-	defer ch.Close()
+	defer reviewCh.Close()
 
-	logger.InfoContext(ctx, "review consumer started", "queue", queueName)
+	approvedDeliveries, approvedCh, err := subscribeQueue(amqpConn, queueApproved, kyc.RoutingKeyKYCApproved, "notification-approved-consumer")
+	if err != nil {
+		logger.ErrorContext(ctx, "subscribe failed", "queue", queueApproved, "error", err)
+		os.Exit(1)
+	}
+	defer approvedCh.Close()
 
-	rc.Run(ctx, deliveries)
+	rejectedDeliveries, rejectedCh, err := subscribeQueue(amqpConn, queueRejected, kyc.RoutingKeyKYCRejected, "notification-rejected-consumer")
+	if err != nil {
+		logger.ErrorContext(ctx, "subscribe failed", "queue", queueRejected, "error", err)
+		os.Exit(1)
+	}
+	defer rejectedCh.Close()
 
-	logger.InfoContext(ctx, "review consumer stopped")
+	logger.InfoContext(ctx, "consumers started",
+		"queues", []string{queueSubmitted, queueApproved, queueRejected},
+	)
+
+	done := make(chan struct{}, 3)
+	go func() { rc.Run(ctx, reviewDeliveries); done <- struct{}{} }()
+	go func() { nc.RunApproved(ctx, approvedDeliveries); done <- struct{}{} }()
+	go func() { nc.RunRejected(ctx, rejectedDeliveries); done <- struct{}{} }()
+
+	<-done
+	<-done
+	<-done
+
+	logger.InfoContext(ctx, "all consumers stopped")
 }
 
-func subscribe(conn *amqp.Connection) (<-chan consumer.Delivery, *amqp.Channel, error) {
+func subscribeQueue(conn *amqp.Connection, queue, routingKey, tag string) (<-chan consumer.Delivery, *amqp.Channel, error) {
 	ch, err := conn.Channel()
 	if err != nil {
-		return nil, nil, fmt.Errorf("subscribe: open channel: %w", err)
+		return nil, nil, fmt.Errorf("subscribeQueue(%s): open channel: %w", queue, err)
 	}
 
 	if err := ch.ExchangeDeclare(exchangeName, "topic", true, false, false, false, nil); err != nil {
 		ch.Close()
-		return nil, nil, fmt.Errorf("subscribe: declare exchange: %w", err)
+		return nil, nil, fmt.Errorf("subscribeQueue(%s): declare exchange: %w", queue, err)
 	}
 
-	if _, err := ch.QueueDeclare(queueName, true, false, false, false, nil); err != nil {
+	if _, err := ch.QueueDeclare(queue, true, false, false, false, nil); err != nil {
 		ch.Close()
-		return nil, nil, fmt.Errorf("subscribe: declare queue: %w", err)
+		return nil, nil, fmt.Errorf("subscribeQueue(%s): declare queue: %w", queue, err)
 	}
 
-	if err := ch.QueueBind(queueName, kyc.RoutingKeyKYCSubmitted, exchangeName, false, nil); err != nil {
+	if err := ch.QueueBind(queue, routingKey, exchangeName, false, nil); err != nil {
 		ch.Close()
-		return nil, nil, fmt.Errorf("subscribe: bind queue: %w", err)
+		return nil, nil, fmt.Errorf("subscribeQueue(%s): bind queue: %w", queue, err)
 	}
 
-	msgs, err := ch.Consume(queueName, consumerTag, false, false, false, false, nil)
+	msgs, err := ch.Consume(queue, tag, false, false, false, false, nil)
 	if err != nil {
 		ch.Close()
-		return nil, nil, fmt.Errorf("subscribe: consume: %w", err)
+		return nil, nil, fmt.Errorf("subscribeQueue(%s): consume: %w", queue, err)
 	}
 
 	out := make(chan consumer.Delivery)

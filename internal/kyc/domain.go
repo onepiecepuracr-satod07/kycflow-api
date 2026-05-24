@@ -49,7 +49,11 @@ const (
 	EventKYCRejected       = "kyc_rejected"
 )
 
-const RoutingKeyKYCSubmitted = EventKYCSubmitted
+const (
+	RoutingKeyKYCSubmitted = EventKYCSubmitted
+	RoutingKeyKYCApproved  = EventKYCApproved
+	RoutingKeyKYCRejected  = EventKYCRejected
+)
 
 type Submission struct {
 	ID           string

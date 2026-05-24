@@ -91,18 +91,25 @@ func (rc *ReviewConsumer) Run(ctx context.Context, deliveries <-chan Delivery) {
 			rc.Handle(ctx, d)
 		case <-ctx.Done():
 			drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			for {
-				select {
-				case d, ok := <-deliveries:
-					if !ok {
-						return
-					}
-					rc.Handle(drainCtx, d)
-				default:
-					return
-				}
+			drainDeliveries(drainCtx, deliveries, rc.Handle)
+			cancel()
+			return
+		}
+	}
+}
+
+func drainDeliveries(ctx context.Context, deliveries <-chan Delivery, handle func(context.Context, Delivery)) {
+	for {
+		select {
+		case d, ok := <-deliveries:
+			if !ok {
+				return
 			}
+			handle(ctx, d)
+		case <-ctx.Done():
+			return
+		default:
+			return
 		}
 	}
 }
