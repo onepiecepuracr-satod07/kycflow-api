@@ -44,7 +44,10 @@ const (
 	EventSubmissionCreated = "submission_created"
 	EventStatusChanged     = "status_changed"
 	EventKYCSubmitted      = "kyc_submitted"
+	EventReviewStarted     = "review_started"
 )
+
+const RoutingKeyKYCSubmitted = EventKYCSubmitted
 
 type Submission struct {
 	ID           string
