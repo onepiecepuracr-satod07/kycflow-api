@@ -110,9 +110,21 @@ func main() {
 
 	jwtSecret := mustEnv("JWT_SECRET")
 
+	gcsBucket := mustEnv("GCS_BUCKET_NAME")
+	gcsStorage, err := kyc.NewGCSStorage(ctx, gcsBucket)
+	if err != nil {
+		logger.ErrorContext(ctx, "gcs storage init failed", "error", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := gcsStorage.Close(); err != nil {
+			logger.ErrorContext(ctx, "gcs storage close failed", "error", err)
+		}
+	}()
+
 	kycRepo := kyc.NewRepository(pool)
 	kycSvc := kyc.NewService(kycRepo)
-	kycHandler := kyc.NewHandler(kycSvc)
+	kycHandler := kyc.NewHandler(kycSvc, kycRepo, gcsStorage)
 
 	srv := &http.Server{
 		Addr:         ":8080",

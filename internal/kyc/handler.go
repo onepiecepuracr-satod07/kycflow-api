@@ -7,18 +7,26 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 type Servicer interface {
 	CreateSubmission(context.Context, CreateSubmissionRequest) (*Submission, error)
 }
 
-type Handler struct {
-	svc Servicer
+type DocumentRepositoryWriter interface {
+	GetByID(ctx context.Context, id string) (*Submission, error)
+	SaveDocument(ctx context.Context, doc *Document) error
 }
 
-func NewHandler(svc Servicer) *Handler {
-	return &Handler{svc: svc}
+type Handler struct {
+	svc     Servicer
+	docRepo DocumentRepositoryWriter
+	storage DocumentStorage
+}
+
+func NewHandler(svc Servicer, docRepo DocumentRepositoryWriter, storage DocumentStorage) *Handler {
+	return &Handler{svc: svc, docRepo: docRepo, storage: storage}
 }
 
 type createSubmissionInput struct {
@@ -85,6 +93,83 @@ func (h *Handler) CreateSubmission(c *gin.Context) {
 	})
 }
 
+type uploadDocumentResponse struct {
+	ID           string `json:"id"`
+	SubmissionID string `json:"submission_id"`
+	DocumentType string `json:"document_type"`
+	StorageURL   string `json:"storage_url"`
+	UploadedAt   string `json:"uploaded_at"`
+}
+
+func (h *Handler) UploadDocument(c *gin.Context) {
+	submissionID := c.Param("id")
+
+	if _, err := h.docRepo.GetByID(c.Request.Context(), submissionID); err != nil {
+		switch {
+		case errors.Is(err, ErrSubmissionNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "submission not found"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+
+	docTypeRaw := c.PostForm("document_type")
+	docType, err := ParseDocumentType(docTypeRaw)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required"})
+		return
+	}
+
+	f, err := fileHeader.Open()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+	defer f.Close()
+
+	objectPath, err := h.storage.Upload(
+		c.Request.Context(),
+		submissionID,
+		string(docType),
+		f,
+		fileHeader.Filename,
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
+	now := time.Now().UTC()
+	doc := &Document{
+		ID:           uuid.New().String(),
+		SubmissionID: submissionID,
+		DocumentType: docType,
+		StorageURL:   objectPath,
+		UploadedAt:   now,
+	}
+
+	if err := h.docRepo.SaveDocument(c.Request.Context(), doc); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, uploadDocumentResponse{
+		ID:           doc.ID,
+		SubmissionID: doc.SubmissionID,
+		DocumentType: string(doc.DocumentType),
+		StorageURL:   doc.StorageURL,
+		UploadedAt:   doc.UploadedAt.Format(time.RFC3339),
+	})
+}
+
 func RegisterRoutes(rg *gin.RouterGroup, h *Handler) {
 	rg.POST("/submissions", h.CreateSubmission)
+	rg.POST("/submissions/:id/documents", h.UploadDocument)
 }

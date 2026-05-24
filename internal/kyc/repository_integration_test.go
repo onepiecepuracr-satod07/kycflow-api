@@ -153,6 +153,112 @@ func TestRepository_CreateWithEvent_Atomic(t *testing.T) {
 	}
 }
 
+func TestRepository_GetByID(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID := uuid.New().String()
+
+	sub := &kyc.Submission{
+		ID:          uuid.New().String(),
+		UserID:      userID,
+		FirstName:   "Test",
+		LastName:    "User",
+		DateOfBirth: "1990-01-01",
+		Nationality: "TH",
+		Status:      kyc.StatusPending,
+		SubmittedAt: time.Now().UTC().Truncate(time.Millisecond),
+	}
+	if err := repo.Create(ctx, sub); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := repo.GetByID(ctx, sub.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.ID != sub.ID {
+		t.Fatalf("ID: want %s, got %s", sub.ID, got.ID)
+	}
+}
+
+func TestRepository_GetByID_NotFound(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+
+	_, err := repo.GetByID(context.Background(), uuid.New().String())
+	if !errors.Is(err, kyc.ErrSubmissionNotFound) {
+		t.Fatalf("expected ErrSubmissionNotFound, got %v", err)
+	}
+}
+
+func TestRepository_SaveDocument(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID := uuid.New().String()
+
+	sub := &kyc.Submission{
+		ID:          uuid.New().String(),
+		UserID:      userID,
+		FirstName:   "Doc",
+		LastName:    "Owner",
+		DateOfBirth: "1985-05-10",
+		Nationality: "SG",
+		Status:      kyc.StatusPending,
+		SubmittedAt: time.Now().UTC(),
+	}
+	if err := repo.Create(ctx, sub); err != nil {
+		t.Fatalf("Create submission: %v", err)
+	}
+
+	doc := &kyc.Document{
+		ID:           uuid.New().String(),
+		SubmissionID: sub.ID,
+		DocumentType: kyc.DocumentTypeIDCard,
+		StorageURL:   "submissions/" + sub.ID + "/id_card/front.jpg",
+		UploadedAt:   time.Now().UTC(),
+	}
+	if err := repo.SaveDocument(ctx, doc); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+}
+
+func TestRepository_SaveDocument_InvalidDocumentType(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID := uuid.New().String()
+
+	sub := &kyc.Submission{
+		ID:          uuid.New().String(),
+		UserID:      userID,
+		FirstName:   "Doc",
+		LastName:    "Owner",
+		DateOfBirth: "1985-05-10",
+		Nationality: "SG",
+		Status:      kyc.StatusPending,
+		SubmittedAt: time.Now().UTC(),
+	}
+	if err := repo.Create(ctx, sub); err != nil {
+		t.Fatalf("Create submission: %v", err)
+	}
+
+	doc := &kyc.Document{
+		ID:           uuid.New().String(),
+		SubmissionID: sub.ID,
+		DocumentType: kyc.DocumentType("passport"),
+		StorageURL:   "submissions/" + sub.ID + "/passport/doc.jpg",
+		UploadedAt:   time.Now().UTC(),
+	}
+	if err := repo.SaveDocument(ctx, doc); err == nil {
+		t.Fatal("expected error for invalid document_type, got nil")
+	}
+}
+
 func TestRepository_CreateWithEvent_DuplicateReturnsError(t *testing.T) {
 	repo, cleanup := newTestRepo(t)
 	defer cleanup()

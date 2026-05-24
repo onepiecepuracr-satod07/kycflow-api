@@ -12,8 +12,10 @@ type fakeRepo struct {
 	submission       *kyc.Submission
 	createErr        error
 	getErr           error
+	getByIDErr       error
 	eventErr         error
 	createWithEvtErr error
+	saveDocErr       error
 	events           []kyc.Event
 }
 
@@ -43,6 +45,16 @@ func (f *fakeRepo) CreateEvent(_ context.Context, e *kyc.Event) error {
 	return nil
 }
 
+func (f *fakeRepo) GetByID(_ context.Context, _ string) (*kyc.Submission, error) {
+	if f.getByIDErr != nil {
+		return nil, f.getByIDErr
+	}
+	if f.submission == nil {
+		return nil, kyc.ErrSubmissionNotFound
+	}
+	return f.submission, nil
+}
+
 func (f *fakeRepo) CreateWithEvent(_ context.Context, s *kyc.Submission, e *kyc.Event) error {
 	if f.createWithEvtErr != nil {
 		return f.createWithEvtErr
@@ -50,6 +62,10 @@ func (f *fakeRepo) CreateWithEvent(_ context.Context, s *kyc.Submission, e *kyc.
 	f.submission = s
 	f.events = append(f.events, *e)
 	return nil
+}
+
+func (f *fakeRepo) SaveDocument(_ context.Context, _ *kyc.Document) error {
+	return f.saveDocErr
 }
 
 func TestService_CreateSubmission_Success(t *testing.T) {

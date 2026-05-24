@@ -17,8 +17,10 @@ const pgUniqueViolation = "23505"
 type Repository interface {
 	Create(ctx context.Context, s *Submission) error
 	GetByUserID(ctx context.Context, userID string) (*Submission, error)
+	GetByID(ctx context.Context, id string) (*Submission, error)
 	CreateEvent(ctx context.Context, e *Event) error
 	CreateWithEvent(ctx context.Context, sub *Submission, event *Event) error
+	SaveDocument(ctx context.Context, doc *Document) error
 }
 
 type pgRepository struct {
@@ -75,6 +77,49 @@ func (r *pgRepository) GetByUserID(ctx context.Context, userID string) (*Submiss
 	s.ReviewedAt = reviewedAt
 	s.ReviewerNote = reviewerNote
 	return s, nil
+}
+
+func (r *pgRepository) GetByID(ctx context.Context, id string) (*Submission, error) {
+	const q = `
+		SELECT id, user_id, first_name, last_name, date_of_birth::text, nationality,
+		       status, submitted_at, reviewed_at, reviewer_note
+		FROM kyc_submissions
+		WHERE id = $1
+		LIMIT 1`
+
+	row := r.pool.QueryRow(ctx, q, id)
+	s := &Submission{}
+	var reviewedAt *time.Time
+	var reviewerNote *string
+
+	err := row.Scan(
+		&s.ID, &s.UserID, &s.FirstName, &s.LastName,
+		&s.DateOfBirth, &s.Nationality, &s.Status,
+		&s.SubmittedAt, &reviewedAt, &reviewerNote,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrSubmissionNotFound
+		}
+		return nil, fmt.Errorf("pgRepository.GetByID: %w", err)
+	}
+	s.ReviewedAt = reviewedAt
+	s.ReviewerNote = reviewerNote
+	return s, nil
+}
+
+func (r *pgRepository) SaveDocument(ctx context.Context, doc *Document) error {
+	const q = `
+		INSERT INTO kyc_documents (id, submission_id, document_type, storage_url, uploaded_at)
+		VALUES ($1, $2, $3, $4, $5)`
+
+	_, err := r.pool.Exec(ctx, q,
+		doc.ID, doc.SubmissionID, string(doc.DocumentType), doc.StorageURL, doc.UploadedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("pgRepository.SaveDocument: %w", err)
+	}
+	return nil
 }
 
 func (r *pgRepository) CreateEvent(ctx context.Context, e *Event) error {

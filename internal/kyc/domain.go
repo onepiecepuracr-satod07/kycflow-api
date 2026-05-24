@@ -10,6 +10,7 @@ var (
 	ErrInvalidTransition       = errors.New("invalid kyc status transition")
 	ErrSubmissionNotFound      = errors.New("kyc submission not found")
 	ErrInvalidDateOfBirth      = errors.New("invalid date_of_birth")
+	ErrInvalidDocumentType     = errors.New("invalid document_type: must be id_card or selfie")
 )
 
 type SubmissionStatus string
@@ -45,6 +46,30 @@ type Event struct {
 	EventType    string
 	Payload      map[string]string
 	CreatedAt    time.Time
+}
+
+type DocumentType string
+
+const (
+	DocumentTypeIDCard DocumentType = "id_card"
+	DocumentTypeSelfie DocumentType = "selfie"
+)
+
+func ParseDocumentType(s string) (DocumentType, error) {
+	switch DocumentType(s) {
+	case DocumentTypeIDCard, DocumentTypeSelfie:
+		return DocumentType(s), nil
+	default:
+		return "", ErrInvalidDocumentType
+	}
+}
+
+type Document struct {
+	ID           string
+	SubmissionID string
+	DocumentType DocumentType
+	StorageURL   string
+	UploadedAt   time.Time
 }
 
 type CreateSubmissionRequest struct {
