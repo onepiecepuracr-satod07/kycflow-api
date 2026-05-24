@@ -1,10 +1,10 @@
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email      TEXT NOT NULL UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE kyc_submissions (
+CREATE TABLE IF NOT EXISTS kyc_submissions (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         UUID NOT NULL REFERENCES users(id),
     first_name      TEXT NOT NULL,
@@ -20,7 +20,7 @@ CREATE TABLE kyc_submissions (
     )
 );
 
-CREATE TABLE kyc_documents (
+CREATE TABLE IF NOT EXISTS kyc_documents (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     submission_id   UUID NOT NULL REFERENCES kyc_submissions(id),
     document_type   TEXT NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE kyc_documents (
     )
 );
 
-CREATE TABLE kyc_events (
+CREATE TABLE IF NOT EXISTS kyc_events (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     submission_id UUID NOT NULL REFERENCES kyc_submissions(id),
     event_type    TEXT NOT NULL,
