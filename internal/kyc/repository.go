@@ -22,6 +22,7 @@ type Repository interface {
 	SaveDocument(ctx context.Context, doc *Document) error
 	CreateEvent(ctx context.Context, e *Event) error
 	CreateWithEvent(ctx context.Context, sub *Submission, event *Event) error
+	TransitionWithEvent(ctx context.Context, submissionID string, to SubmissionStatus, event *Event) error
 }
 
 type pgRepository struct {
@@ -210,6 +211,38 @@ func (r *pgRepository) CreateWithEvent(ctx context.Context, sub *Submission, eve
 
 	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("pgRepository.CreateWithEvent: commit: %w", err)
+	}
+	return nil
+}
+
+func (r *pgRepository) TransitionWithEvent(ctx context.Context, submissionID string, to SubmissionStatus, event *Event) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pgRepository.TransitionWithEvent: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const updateQ = `UPDATE kyc_submissions SET status = $1 WHERE id = $2 AND status = 'pending'`
+	tag, err := tx.Exec(ctx, updateQ, string(to), submissionID)
+	if err != nil {
+		return fmt.Errorf("pgRepository.TransitionWithEvent: update status: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInvalidTransition
+	}
+
+	payloadJSON, err := marshalPayload(event.Payload)
+	if err != nil {
+		return fmt.Errorf("pgRepository.TransitionWithEvent: %w", err)
+	}
+
+	const evtQ = `INSERT INTO kyc_events (id, submission_id, event_type, payload, created_at) VALUES ($1, $2, $3, $4, $5)`
+	if _, err = tx.Exec(ctx, evtQ, event.ID, event.SubmissionID, event.EventType, payloadJSON, event.CreatedAt); err != nil {
+		return fmt.Errorf("pgRepository.TransitionWithEvent: insert event: %w", err)
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return fmt.Errorf("pgRepository.TransitionWithEvent: commit: %w", err)
 	}
 	return nil
 }

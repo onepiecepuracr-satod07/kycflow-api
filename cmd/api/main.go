@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/cache"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/db"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/kyc"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/messaging"
@@ -21,7 +22,7 @@ import (
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 )
 
-func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observability.Metrics, kycHandler *kyc.Handler) http.Handler {
+func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observability.Metrics, kycHandler *kyc.Handler, submitLimiter cache.RateLimiter) http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(otelgin.Middleware("kycflow-api"))
@@ -40,7 +41,7 @@ func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observa
 		c.JSON(http.StatusOK, gin.H{"message": "kyc ok"})
 	})
 	if kycHandler != nil {
-		kyc.RegisterRoutes(kycGroup, kycHandler)
+		kyc.RegisterRoutes(kycGroup, kycHandler, submitLimiter)
 	}
 
 	admin := r.Group("/api/v1/admin")
@@ -132,14 +133,19 @@ func main() {
 		cacheTTL = d
 	}
 
+	redisStore := cache.NewRedisStore(redisClient)
+	submitLimiter := cache.NewRedisRateLimiter(redisStore, 60)
+
+	publisher := messaging.NewAMQPPublisher(amqpConn, "kyc_events")
+
 	kycRepo := kyc.NewRepository(pool)
 	kycCache := kyc.NewRedisCache(redisClient, cacheTTL)
-	kycSvc := kyc.NewService(kycRepo, kycCache, kyc.NoopSigner{})
+	kycSvc := kyc.NewService(kycRepo, kycCache, kyc.NoopSigner{}, publisher)
 	kycHandler := kyc.NewHandler(kycSvc, kycRepo, gcsStorage)
 
 	srv := &http.Server{
 		Addr:         ":8080",
-		Handler:      buildRouter(jwtSecret, metricsHandler, metrics, kycHandler),
+		Handler:      buildRouter(jwtSecret, metricsHandler, metrics, kycHandler, submitLimiter),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,

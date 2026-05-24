@@ -7,16 +7,22 @@ import (
 )
 
 var (
-	ErrSubmissionAlreadyExists = errors.New("kyc submission already exists for this user")
-	ErrInvalidTransition       = errors.New("invalid kyc status transition")
-	ErrSubmissionNotFound      = errors.New("kyc submission not found")
-	ErrInvalidDateOfBirth      = errors.New("invalid date_of_birth")
-	ErrInvalidDocumentType     = errors.New("invalid document_type: must be id_card or selfie")
-	ErrForbidden               = errors.New("access forbidden")
+	ErrSubmissionAlreadyExists  = errors.New("kyc submission already exists for this user")
+	ErrInvalidTransition        = errors.New("invalid kyc status transition")
+	ErrSubmissionNotFound       = errors.New("kyc submission not found")
+	ErrInvalidDateOfBirth       = errors.New("invalid date_of_birth")
+	ErrInvalidDocumentType      = errors.New("invalid document_type: must be id_card or selfie")
+	ErrForbidden                = errors.New("access forbidden")
+	ErrMissingRequiredDocuments = errors.New("missing required documents: id_card and selfie are both required")
 )
 
 type URLSigner interface {
 	SignedURL(ctx context.Context, objectPath string) (string, error)
+}
+
+type EventPublisher interface {
+	Publish(ctx context.Context, eventType string, payload []byte) error
+	Close() error
 }
 
 type Cache interface {
@@ -37,6 +43,7 @@ const (
 const (
 	EventSubmissionCreated = "submission_created"
 	EventStatusChanged     = "status_changed"
+	EventKYCSubmitted      = "kyc_submitted"
 )
 
 type Submission struct {

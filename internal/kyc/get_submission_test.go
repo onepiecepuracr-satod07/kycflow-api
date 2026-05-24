@@ -92,7 +92,7 @@ func TestService_GetSubmission_HappyPath(t *testing.T) {
 	}
 	repo := &extendedFakeRepo{byIDSub: sub, docs: docs}
 	cache := &fakeCache{hitErr: kyc.ErrCacheMiss}
-	svc := kyc.NewService(repo, cache, &fakeSigner{})
+	svc := kyc.NewService(repo, cache, &fakeSigner{}, noopPublisher{})
 
 	detail, err := svc.GetSubmission(context.Background(), "sub-1", "user-1")
 	if err != nil {
@@ -112,7 +112,7 @@ func TestService_GetSubmission_HappyPath(t *testing.T) {
 func TestService_GetSubmission_NotFound(t *testing.T) {
 	repo := &extendedFakeRepo{byIDErr: kyc.ErrSubmissionNotFound}
 	cache := &fakeCache{hitErr: kyc.ErrCacheMiss}
-	svc := kyc.NewService(repo, cache, &fakeSigner{})
+	svc := kyc.NewService(repo, cache, &fakeSigner{}, noopPublisher{})
 
 	_, err := svc.GetSubmission(context.Background(), "no-such", "user-1")
 	if !errors.Is(err, kyc.ErrSubmissionNotFound) {
@@ -124,7 +124,7 @@ func TestService_GetSubmission_Forbidden(t *testing.T) {
 	sub := &kyc.Submission{ID: "sub-1", UserID: "owner-user"}
 	repo := &extendedFakeRepo{byIDSub: sub}
 	cache := &fakeCache{hitErr: kyc.ErrCacheMiss}
-	svc := kyc.NewService(repo, cache, &fakeSigner{})
+	svc := kyc.NewService(repo, cache, &fakeSigner{}, noopPublisher{})
 
 	_, err := svc.GetSubmission(context.Background(), "sub-1", "other-user")
 	if !errors.Is(err, kyc.ErrForbidden) {
@@ -142,7 +142,7 @@ func TestService_GetSubmission_CacheHit(t *testing.T) {
 	}
 	repo := &extendedFakeRepo{byIDSub: sub}
 	cache := &fakeCache{status: kyc.StatusApproved, hitErr: nil}
-	svc := kyc.NewService(repo, cache, &fakeSigner{})
+	svc := kyc.NewService(repo, cache, &fakeSigner{}, noopPublisher{})
 
 	detail, err := svc.GetSubmission(context.Background(), "sub-1", "user-1")
 	if err != nil {
@@ -174,6 +174,10 @@ func (f *fakeServicer) GetSubmission(_ context.Context, _, _ string) (*kyc.Submi
 	return f.detail, f.detailErr
 }
 
+func (f *fakeServicer) FinalizeSubmission(_ context.Context, _, _ string) error {
+	return nil
+}
+
 func newTestRouter(svc kyc.Servicer) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -183,7 +187,7 @@ func newTestRouter(svc kyc.Servicer) *gin.Engine {
 		c.Set("user_id", "user-1")
 		c.Next()
 	})
-	kyc.RegisterRoutes(rg, h)
+	kyc.RegisterRoutes(rg, h, alwaysAllowLimiter{})
 	return r
 }
 

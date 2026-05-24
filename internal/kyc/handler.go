@@ -8,11 +8,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/cache"
 )
 
 type Servicer interface {
 	CreateSubmission(context.Context, CreateSubmissionRequest) (*Submission, error)
 	GetSubmission(ctx context.Context, submissionID, callerUserID string) (*SubmissionDetail, error)
+	FinalizeSubmission(ctx context.Context, submissionID, userID string) error
 }
 
 type DocumentRepositoryWriter interface {
@@ -234,8 +237,34 @@ func (h *Handler) GetSubmission(c *gin.Context) {
 	})
 }
 
-func RegisterRoutes(rg *gin.RouterGroup, h *Handler) {
+func (h *Handler) FinalizeSubmission(c *gin.Context) {
+	submissionID := c.Param("id")
+	userID := c.GetString("user_id")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing user_id"})
+		return
+	}
+	if err := h.svc.FinalizeSubmission(c.Request.Context(), submissionID, userID); err != nil {
+		switch {
+		case errors.Is(err, ErrSubmissionNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "submission not found"})
+		case errors.Is(err, ErrForbidden):
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		case errors.Is(err, ErrMissingRequiredDocuments):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		case errors.Is(err, ErrInvalidTransition):
+			c.JSON(http.StatusConflict, gin.H{"error": "submission is not in pending status"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "under_review"})
+}
+
+func RegisterRoutes(rg *gin.RouterGroup, h *Handler, limiter cache.RateLimiter) {
 	rg.POST("/submissions", h.CreateSubmission)
 	rg.POST("/submissions/:id/documents", h.UploadDocument)
 	rg.GET("/submissions/:id", h.GetSubmission)
+	rg.POST("/submissions/:id/submit", cache.RateLimitMiddleware(limiter), h.FinalizeSubmission)
 }

@@ -2,6 +2,7 @@ package kyc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,13 +19,14 @@ var validTransitions = map[SubmissionStatus][]SubmissionStatus{
 }
 
 type Service struct {
-	repo   Repository
-	cache  Cache
-	signer URLSigner
+	repo      Repository
+	cache     Cache
+	signer    URLSigner
+	publisher EventPublisher
 }
 
-func NewService(repo Repository, cache Cache, signer URLSigner) *Service {
-	return &Service{repo: repo, cache: cache, signer: signer}
+func NewService(repo Repository, cache Cache, signer URLSigner, publisher EventPublisher) *Service {
+	return &Service{repo: repo, cache: cache, signer: signer, publisher: publisher}
 }
 
 func (s *Service) CreateSubmission(ctx context.Context, req CreateSubmissionRequest) (*Submission, error) {
@@ -112,4 +114,61 @@ func (s *Service) Transition(sub *Submission, to SubmissionStatus) error {
 		}
 	}
 	return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, sub.Status, to)
+}
+
+func (s *Service) FinalizeSubmission(ctx context.Context, submissionID, userID string) error {
+	sub, err := s.repo.GetByID(ctx, submissionID)
+	if err != nil {
+		return fmt.Errorf("Service.FinalizeSubmission: %w", err)
+	}
+	if sub.UserID != userID {
+		return ErrForbidden
+	}
+
+	docs, err := s.repo.GetDocuments(ctx, submissionID)
+	if err != nil {
+		return fmt.Errorf("Service.FinalizeSubmission: %w", err)
+	}
+	var hasIDCard, hasSelfie bool
+	for _, d := range docs {
+		switch d.DocumentType {
+		case DocumentTypeIDCard:
+			hasIDCard = true
+		case DocumentTypeSelfie:
+			hasSelfie = true
+		}
+	}
+	if !hasIDCard || !hasSelfie {
+		return ErrMissingRequiredDocuments
+	}
+
+	if sub.Status != StatusPending {
+		return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, sub.Status, StatusUnderReview)
+	}
+
+	now := time.Now().UTC()
+	event := &Event{
+		ID:           uuid.New().String(),
+		SubmissionID: submissionID,
+		EventType:    EventKYCSubmitted,
+		Payload:      map[string]string{"submission_id": submissionID},
+		CreatedAt:    now,
+	}
+	if err := s.repo.TransitionWithEvent(ctx, submissionID, StatusUnderReview, event); err != nil {
+		return fmt.Errorf("Service.FinalizeSubmission: persist: %w", err)
+	}
+
+	payload, err := json.Marshal(map[string]string{"submission_id": submissionID})
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to marshal KYCSubmitted payload", "error", err)
+		return err
+	}
+	if err := s.publisher.Publish(ctx, EventKYCSubmitted, payload); err != nil {
+		slog.ErrorContext(ctx, "FinalizeSubmission: publish KYCSubmitted failed", "submission_id", submissionID, "error", err)
+	}
+
+	if err := s.cache.InvalidateSubmissionStatus(ctx, submissionID); err != nil {
+		slog.WarnContext(ctx, "FinalizeSubmission: cache invalidate failed", "submission_id", submissionID, "error", err)
+	}
+	return nil
 }

@@ -15,7 +15,7 @@ import (
 func newTestRouter() http.Handler {
 	reg := prometheus.NewRegistry()
 	metrics := observability.NewMetrics(reg)
-	return buildRouter("test-secret", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}), metrics, nil)
+	return buildRouter("test-secret", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}), metrics, nil, nil)
 }
 
 func TestHealthEndpoint(t *testing.T) {

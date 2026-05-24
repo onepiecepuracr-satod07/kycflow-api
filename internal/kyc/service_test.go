@@ -22,8 +22,15 @@ type noopSigner struct{}
 
 func (noopSigner) SignedURL(_ context.Context, p string) (string, error) { return p, nil }
 
+type noopPublisher struct{}
+
+func (noopPublisher) Publish(_ context.Context, _ string, _ []byte) error { return nil }
+func (noopPublisher) Close() error                                        { return nil }
+
+var _ kyc.EventPublisher = noopPublisher{}
+
 func newSvc(repo kyc.Repository) *kyc.Service {
-	return kyc.NewService(repo, noopCache{}, noopSigner{})
+	return kyc.NewService(repo, noopCache{}, noopSigner{}, noopPublisher{})
 }
 
 type fakeRepo struct {
@@ -35,6 +42,11 @@ type fakeRepo struct {
 	createWithEvtErr error
 	saveDocErr       error
 	events           []kyc.Event
+	docs             []*kyc.Document
+	transitionErr    error
+	transitioned     bool
+	transitionedTo   kyc.SubmissionStatus
+	transitionEvent  *kyc.Event
 }
 
 func (f *fakeRepo) Create(_ context.Context, s *kyc.Submission) error {
@@ -74,7 +86,20 @@ func (f *fakeRepo) GetByID(_ context.Context, _ string) (*kyc.Submission, error)
 }
 
 func (f *fakeRepo) GetDocuments(_ context.Context, _ string) ([]*kyc.Document, error) {
-	return nil, nil
+	return f.docs, nil
+}
+
+func (f *fakeRepo) TransitionWithEvent(_ context.Context, _ string, to kyc.SubmissionStatus, e *kyc.Event) error {
+	if f.transitionErr != nil {
+		return f.transitionErr
+	}
+	f.transitioned = true
+	f.transitionedTo = to
+	f.transitionEvent = e
+	if f.submission != nil {
+		f.submission.Status = to
+	}
+	return nil
 }
 
 func (f *fakeRepo) SaveDocument(_ context.Context, _ *kyc.Document) error {
