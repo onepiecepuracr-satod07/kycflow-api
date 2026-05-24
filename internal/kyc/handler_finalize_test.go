@@ -27,6 +27,14 @@ func (f *fakeFinalSvc) FinalizeSubmission(_ context.Context, _, _ string) error 
 	return f.finalizeErr
 }
 
+func (f *fakeFinalSvc) ListPendingReviews(_ context.Context, _, _ int) ([]*kyc.Submission, int, error) {
+	return nil, 0, nil
+}
+
+func (f *fakeFinalSvc) ReviewSubmission(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
 type alwaysAllowLimiter struct{}
 
 func (alwaysAllowLimiter) Allow(_ context.Context, _ string) (bool, error) { return true, nil }

@@ -50,6 +50,10 @@ func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observa
 	admin.GET("/ping", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "admin ok"})
 	})
+	adminKYC := admin.Group("/kyc")
+	if kycHandler != nil {
+		kyc.RegisterAdminRoutes(adminKYC, kycHandler)
+	}
 
 	return r
 }

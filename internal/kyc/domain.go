@@ -45,6 +45,8 @@ const (
 	EventStatusChanged     = "status_changed"
 	EventKYCSubmitted      = "kyc_submitted"
 	EventReviewStarted     = "review_started"
+	EventKYCApproved       = "kyc_approved"
+	EventKYCRejected       = "kyc_rejected"
 )
 
 const RoutingKeyKYCSubmitted = EventKYCSubmitted

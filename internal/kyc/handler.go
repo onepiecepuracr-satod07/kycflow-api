@@ -4,18 +4,22 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/cache"
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/middleware"
 )
 
 type Servicer interface {
 	CreateSubmission(context.Context, CreateSubmissionRequest) (*Submission, error)
 	GetSubmission(ctx context.Context, submissionID, callerUserID string) (*SubmissionDetail, error)
 	FinalizeSubmission(ctx context.Context, submissionID, userID string) error
+	ListPendingReviews(ctx context.Context, page, pageSize int) ([]*Submission, int, error)
+	ReviewSubmission(ctx context.Context, submissionID, decision, reviewerNote string) error
 }
 
 type DocumentRepositoryWriter interface {
@@ -267,4 +271,103 @@ func RegisterRoutes(rg *gin.RouterGroup, h *Handler, limiter cache.RateLimiter) 
 	rg.POST("/submissions/:id/documents", h.UploadDocument)
 	rg.GET("/submissions/:id", h.GetSubmission)
 	rg.POST("/submissions/:id/submit", cache.RateLimitMiddleware(limiter), h.FinalizeSubmission)
+}
+
+type listPendingReviewsResponse struct {
+	Submissions []submissionListItem `json:"submissions"`
+	Total       int                  `json:"total"`
+	Page        int                  `json:"page"`
+	PageSize    int                  `json:"page_size"`
+}
+
+type submissionListItem struct {
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	FirstName   string `json:"first_name"`
+	LastName    string `json:"last_name"`
+	DateOfBirth string `json:"date_of_birth"`
+	Nationality string `json:"nationality"`
+	Status      string `json:"status"`
+	SubmittedAt string `json:"submitted_at"`
+}
+
+func (h *Handler) ListPendingReviews(c *gin.Context) {
+	page := 1
+	pageSize := 20
+
+	if p := c.Query("page"); p != "" {
+		if v, err := strconv.Atoi(p); err == nil && v > 0 {
+			page = v
+		}
+	}
+	if ps := c.Query("page_size"); ps != "" {
+		if v, err := strconv.Atoi(ps); err == nil && v > 0 {
+			pageSize = v
+		}
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	subs, total, err := h.svc.ListPendingReviews(c.Request.Context(), page, pageSize)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return
+	}
+
+	items := make([]submissionListItem, 0, len(subs))
+	for _, s := range subs {
+		items = append(items, submissionListItem{
+			ID:          s.ID,
+			UserID:      s.UserID,
+			FirstName:   s.FirstName,
+			LastName:    s.LastName,
+			DateOfBirth: s.DateOfBirth,
+			Nationality: s.Nationality,
+			Status:      string(s.Status),
+			SubmittedAt: s.SubmittedAt.Format(time.RFC3339),
+		})
+	}
+
+	c.JSON(http.StatusOK, listPendingReviewsResponse{
+		Submissions: items,
+		Total:       total,
+		Page:        page,
+		PageSize:    pageSize,
+	})
+}
+
+type reviewSubmissionInput struct {
+	Decision     string `json:"decision"      binding:"required"`
+	ReviewerNote string `json:"reviewer_note"`
+}
+
+func (h *Handler) ReviewSubmission(c *gin.Context) {
+	submissionID := c.Param("id")
+
+	var input reviewSubmissionInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := h.svc.ReviewSubmission(c.Request.Context(), submissionID, input.Decision, input.ReviewerNote); err != nil {
+		switch {
+		case errors.Is(err, ErrSubmissionNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "submission not found"})
+		case errors.Is(err, ErrInvalidTransition):
+			c.JSON(http.StatusConflict, gin.H{"error": "submission is not under review"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"status": input.Decision})
+}
+
+func RegisterAdminRoutes(rg *gin.RouterGroup, h *Handler) {
+	rg.Use(middleware.RequireRole("reviewer"))
+	rg.GET("/submissions", h.ListPendingReviews)
+	rg.PATCH("/submissions/:id/review", h.ReviewSubmission)
 }

@@ -23,6 +23,8 @@ type Repository interface {
 	CreateEvent(ctx context.Context, e *Event) error
 	CreateWithEvent(ctx context.Context, sub *Submission, event *Event) error
 	TransitionWithEvent(ctx context.Context, submissionID string, to SubmissionStatus, event *Event) error
+	ListUnderReview(ctx context.Context, page, pageSize int) ([]*Submission, int, error)
+	ReviewTransitionWithEvent(ctx context.Context, submissionID string, to SubmissionStatus, reviewedAt time.Time, reviewerNote *string, event *Event) error
 }
 
 type pgRepository struct {
@@ -243,6 +245,86 @@ func (r *pgRepository) TransitionWithEvent(ctx context.Context, submissionID str
 
 	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("pgRepository.TransitionWithEvent: commit: %w", err)
+	}
+	return nil
+}
+
+func (r *pgRepository) ListUnderReview(ctx context.Context, page, pageSize int) ([]*Submission, int, error) {
+	offset := (page - 1) * pageSize
+
+	const countQ = `SELECT COUNT(*) FROM kyc_submissions WHERE status = 'under_review'`
+	var total int
+	if err := r.pool.QueryRow(ctx, countQ).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("pgRepository.ListUnderReview: count: %w", err)
+	}
+
+	const q = `
+		SELECT id, user_id, first_name, last_name, date_of_birth::text, nationality,
+		       status, submitted_at, reviewed_at, reviewer_note
+		FROM kyc_submissions
+		WHERE status = 'under_review'
+		ORDER BY submitted_at ASC
+		LIMIT $1 OFFSET $2`
+
+	rows, err := r.pool.Query(ctx, q, pageSize, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("pgRepository.ListUnderReview: query: %w", err)
+	}
+	defer rows.Close()
+
+	var subs []*Submission
+	for rows.Next() {
+		s := &Submission{}
+		var reviewedAt *time.Time
+		var reviewerNote *string
+		if err := rows.Scan(
+			&s.ID, &s.UserID, &s.FirstName, &s.LastName,
+			&s.DateOfBirth, &s.Nationality, &s.Status,
+			&s.SubmittedAt, &reviewedAt, &reviewerNote,
+		); err != nil {
+			return nil, 0, fmt.Errorf("pgRepository.ListUnderReview: scan: %w", err)
+		}
+		s.ReviewedAt = reviewedAt
+		s.ReviewerNote = reviewerNote
+		subs = append(subs, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("pgRepository.ListUnderReview: rows: %w", err)
+	}
+	return subs, total, nil
+}
+
+func (r *pgRepository) ReviewTransitionWithEvent(ctx context.Context, submissionID string, to SubmissionStatus, reviewedAt time.Time, reviewerNote *string, event *Event) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pgRepository.ReviewTransitionWithEvent: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const updateQ = `
+		UPDATE kyc_submissions
+		SET status = $1, reviewed_at = $2, reviewer_note = $3
+		WHERE id = $4 AND status = 'under_review'`
+	tag, err := tx.Exec(ctx, updateQ, string(to), reviewedAt, reviewerNote, submissionID)
+	if err != nil {
+		return fmt.Errorf("pgRepository.ReviewTransitionWithEvent: update: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInvalidTransition
+	}
+
+	payloadJSON, err := marshalPayload(event.Payload)
+	if err != nil {
+		return fmt.Errorf("pgRepository.ReviewTransitionWithEvent: %w", err)
+	}
+
+	const evtQ = `INSERT INTO kyc_events (id, submission_id, event_type, payload, created_at) VALUES ($1, $2, $3, $4, $5)`
+	if _, err = tx.Exec(ctx, evtQ, event.ID, event.SubmissionID, event.EventType, payloadJSON, event.CreatedAt); err != nil {
+		return fmt.Errorf("pgRepository.ReviewTransitionWithEvent: insert event: %w", err)
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return fmt.Errorf("pgRepository.ReviewTransitionWithEvent: commit: %w", err)
 	}
 	return nil
 }

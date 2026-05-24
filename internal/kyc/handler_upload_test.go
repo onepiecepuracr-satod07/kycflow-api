@@ -104,6 +104,14 @@ func (f *fakeSvc) FinalizeSubmission(_ context.Context, _, _ string) error {
 	return nil
 }
 
+func (f *fakeSvc) ListPendingReviews(_ context.Context, _, _ int) ([]*kyc.Submission, int, error) {
+	return nil, 0, nil
+}
+
+func (f *fakeSvc) ReviewSubmission(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
 func newUploadHandler(docRepo kyc.DocumentRepositoryWriter, storage kyc.DocumentStorage) *kyc.Handler {
 	return kyc.NewHandler(&fakeSvc{}, docRepo, storage)
 }

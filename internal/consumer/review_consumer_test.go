@@ -41,6 +41,12 @@ func (f *fakeRepo) TransitionWithEvent(_ context.Context, _ string, to kyc.Submi
 	f.transitionEvent = e
 	return nil
 }
+func (f *fakeRepo) ListUnderReview(_ context.Context, _, _ int) ([]*kyc.Submission, int, error) {
+	return nil, 0, nil
+}
+func (f *fakeRepo) ReviewTransitionWithEvent(_ context.Context, _ string, _ kyc.SubmissionStatus, _ time.Time, _ *string, _ *kyc.Event) error {
+	return nil
+}
 
 // fakeDelivery captures ack/nack calls.
 type fakeDelivery struct {

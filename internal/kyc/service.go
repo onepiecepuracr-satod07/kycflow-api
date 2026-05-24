@@ -116,6 +116,74 @@ func (s *Service) Transition(sub *Submission, to SubmissionStatus) error {
 	return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, sub.Status, to)
 }
 
+func (s *Service) ListPendingReviews(ctx context.Context, page, pageSize int) ([]*Submission, int, error) {
+	subs, total, err := s.repo.ListUnderReview(ctx, page, pageSize)
+	if err != nil {
+		return nil, 0, fmt.Errorf("Service.ListPendingReviews: %w", err)
+	}
+	return subs, total, nil
+}
+
+func (s *Service) ReviewSubmission(ctx context.Context, submissionID, decision, reviewerNote string) error {
+	var toStatus SubmissionStatus
+	var eventType string
+	switch decision {
+	case "approved":
+		toStatus = StatusApproved
+		eventType = EventKYCApproved
+	case "rejected":
+		toStatus = StatusRejected
+		eventType = EventKYCRejected
+	default:
+		return fmt.Errorf("%w: decision must be approved or rejected", ErrInvalidTransition)
+	}
+
+	sub, err := s.repo.GetByID(ctx, submissionID)
+	if err != nil {
+		return fmt.Errorf("Service.ReviewSubmission: %w", err)
+	}
+	if sub.Status != StatusUnderReview {
+		return fmt.Errorf("%w: %s → %s", ErrInvalidTransition, sub.Status, toStatus)
+	}
+
+	now := time.Now().UTC()
+	payload := map[string]string{
+		"submission_id": submissionID,
+		"decision":      decision,
+	}
+	var notePtr *string
+	if reviewerNote != "" {
+		payload["reviewer_note"] = reviewerNote
+		notePtr = &reviewerNote
+	}
+
+	event := &Event{
+		ID:           uuid.New().String(),
+		SubmissionID: submissionID,
+		EventType:    eventType,
+		Payload:      payload,
+		CreatedAt:    now,
+	}
+
+	if err := s.repo.ReviewTransitionWithEvent(ctx, submissionID, toStatus, now, notePtr, event); err != nil {
+		return fmt.Errorf("Service.ReviewSubmission: persist: %w", err)
+	}
+
+	pubPayload, err := json.Marshal(map[string]string{"submission_id": submissionID})
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to marshal review event payload", "error", err)
+		return err
+	}
+	if err := s.publisher.Publish(ctx, eventType, pubPayload); err != nil {
+		slog.ErrorContext(ctx, "ReviewSubmission: publish failed", "submission_id", submissionID, "event", eventType, "error", err)
+	}
+
+	if err := s.cache.InvalidateSubmissionStatus(ctx, submissionID); err != nil {
+		slog.WarnContext(ctx, "ReviewSubmission: cache invalidate failed", "submission_id", submissionID, "error", err)
+	}
+	return nil
+}
+
 func (s *Service) FinalizeSubmission(ctx context.Context, submissionID, userID string) error {
 	sub, err := s.repo.GetByID(ctx, submissionID)
 	if err != nil {

@@ -178,6 +178,14 @@ func (f *fakeServicer) FinalizeSubmission(_ context.Context, _, _ string) error 
 	return nil
 }
 
+func (f *fakeServicer) ListPendingReviews(_ context.Context, _, _ int) ([]*kyc.Submission, int, error) {
+	return nil, 0, nil
+}
+
+func (f *fakeServicer) ReviewSubmission(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
 func newTestRouter(svc kyc.Servicer) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

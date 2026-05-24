@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/kyc"
 )
@@ -47,6 +48,17 @@ type fakeRepo struct {
 	transitioned     bool
 	transitionedTo   kyc.SubmissionStatus
 	transitionEvent  *kyc.Event
+
+	underReviewList  []*kyc.Submission
+	underReviewTotal int
+	listErr          error
+
+	reviewTransitioned    bool
+	reviewTransitionedTo  kyc.SubmissionStatus
+	reviewTransitionEvent *kyc.Event
+	reviewedAt            time.Time
+	reviewNote            *string
+	reviewTransitionErr   error
 }
 
 func (f *fakeRepo) Create(_ context.Context, s *kyc.Submission) error {
@@ -112,6 +124,28 @@ func (f *fakeRepo) CreateWithEvent(_ context.Context, s *kyc.Submission, e *kyc.
 	}
 	f.submission = s
 	f.events = append(f.events, *e)
+	return nil
+}
+
+func (f *fakeRepo) ListUnderReview(_ context.Context, _, _ int) ([]*kyc.Submission, int, error) {
+	if f.listErr != nil {
+		return nil, 0, f.listErr
+	}
+	return f.underReviewList, f.underReviewTotal, nil
+}
+
+func (f *fakeRepo) ReviewTransitionWithEvent(_ context.Context, _ string, to kyc.SubmissionStatus, reviewedAt time.Time, reviewerNote *string, e *kyc.Event) error {
+	if f.reviewTransitionErr != nil {
+		return f.reviewTransitionErr
+	}
+	f.reviewTransitioned = true
+	f.reviewTransitionedTo = to
+	f.reviewTransitionEvent = e
+	f.reviewedAt = reviewedAt
+	f.reviewNote = reviewerNote
+	if f.submission != nil {
+		f.submission.Status = to
+	}
 	return nil
 }
 
