@@ -15,12 +15,13 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/db"
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/kyc"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/messaging"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/middleware"
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 )
 
-func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observability.Metrics) http.Handler {
+func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observability.Metrics, kycHandler *kyc.Handler) http.Handler {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(otelgin.Middleware("kycflow-api"))
@@ -32,12 +33,15 @@ func buildRouter(jwtSecret string, metricsHandler http.Handler, metrics *observa
 
 	r.GET("/metrics", gin.WrapH(metricsHandler))
 
-	kyc := r.Group("/api/v1/kyc")
-	kyc.Use(middleware.AuthMiddleware(jwtSecret))
-	kyc.Use(middleware.RequireRole("user"))
-	kyc.GET("/ping", func(c *gin.Context) {
+	kycGroup := r.Group("/api/v1/kyc")
+	kycGroup.Use(middleware.AuthMiddleware(jwtSecret))
+	kycGroup.Use(middleware.RequireRole("user"))
+	kycGroup.GET("/ping", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "kyc ok"})
 	})
+	if kycHandler != nil {
+		kyc.RegisterRoutes(kycGroup, kycHandler)
+	}
 
 	admin := r.Group("/api/v1/admin")
 	admin.Use(middleware.AuthMiddleware(jwtSecret))
@@ -106,9 +110,13 @@ func main() {
 
 	jwtSecret := mustEnv("JWT_SECRET")
 
+	kycRepo := kyc.NewRepository(pool)
+	kycSvc := kyc.NewService(kycRepo)
+	kycHandler := kyc.NewHandler(kycSvc)
+
 	srv := &http.Server{
 		Addr:         ":8080",
-		Handler:      buildRouter(jwtSecret, metricsHandler, metrics),
+		Handler:      buildRouter(jwtSecret, metricsHandler, metrics, kycHandler),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,

@@ -1,0 +1,156 @@
+package kyc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const pgUniqueViolation = "23505"
+
+type Repository interface {
+	Create(ctx context.Context, s *Submission) error
+	GetByUserID(ctx context.Context, userID string) (*Submission, error)
+	CreateEvent(ctx context.Context, e *Event) error
+	CreateWithEvent(ctx context.Context, sub *Submission, event *Event) error
+}
+
+type pgRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewRepository(pool *pgxpool.Pool) Repository {
+	return &pgRepository{pool: pool}
+}
+
+func (r *pgRepository) Create(ctx context.Context, s *Submission) error {
+	const q = `
+		INSERT INTO kyc_submissions
+			(id, user_id, first_name, last_name, date_of_birth, nationality, status, submitted_at)
+		VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8)`
+
+	_, err := r.pool.Exec(ctx, q,
+		s.ID, s.UserID, s.FirstName, s.LastName,
+		s.DateOfBirth, s.Nationality, string(s.Status), s.SubmittedAt,
+	)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrSubmissionAlreadyExists
+		}
+		return fmt.Errorf("pgRepository.Create: %w", err)
+	}
+	return nil
+}
+
+func (r *pgRepository) GetByUserID(ctx context.Context, userID string) (*Submission, error) {
+	const q = `
+		SELECT id, user_id, first_name, last_name, date_of_birth::text, nationality,
+		       status, submitted_at, reviewed_at, reviewer_note
+		FROM kyc_submissions
+		WHERE user_id = $1
+		LIMIT 1`
+
+	row := r.pool.QueryRow(ctx, q, userID)
+	s := &Submission{}
+	var reviewedAt *time.Time
+	var reviewerNote *string
+
+	err := row.Scan(
+		&s.ID, &s.UserID, &s.FirstName, &s.LastName,
+		&s.DateOfBirth, &s.Nationality, &s.Status,
+		&s.SubmittedAt, &reviewedAt, &reviewerNote,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrSubmissionNotFound
+		}
+		return nil, fmt.Errorf("pgRepository.GetByUserID: %w", err)
+	}
+	s.ReviewedAt = reviewedAt
+	s.ReviewerNote = reviewerNote
+	return s, nil
+}
+
+func (r *pgRepository) CreateEvent(ctx context.Context, e *Event) error {
+	payloadJSON, err := marshalPayload(e.Payload)
+	if err != nil {
+		return fmt.Errorf("pgRepository.CreateEvent: %w", err)
+	}
+
+	const q = `
+		INSERT INTO kyc_events (id, submission_id, event_type, payload, created_at)
+		VALUES ($1, $2, $3, $4, $5)`
+
+	_, err = r.pool.Exec(ctx, q,
+		e.ID, e.SubmissionID, e.EventType, payloadJSON, e.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("pgRepository.CreateEvent: %w", err)
+	}
+	return nil
+}
+
+func (r *pgRepository) CreateWithEvent(ctx context.Context, sub *Submission, event *Event) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pgRepository.CreateWithEvent: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	const subQ = `
+		INSERT INTO kyc_submissions
+			(id, user_id, first_name, last_name, date_of_birth, nationality, status, submitted_at)
+		VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8)`
+
+	if _, err = tx.Exec(ctx, subQ,
+		sub.ID, sub.UserID, sub.FirstName, sub.LastName,
+		sub.DateOfBirth, sub.Nationality, string(sub.Status), sub.SubmittedAt,
+	); err != nil {
+		if isUniqueViolation(err) {
+			return ErrSubmissionAlreadyExists
+		}
+		return fmt.Errorf("pgRepository.CreateWithEvent: insert submission: %w", err)
+	}
+
+	payloadJSON, err := marshalPayload(event.Payload)
+	if err != nil {
+		return fmt.Errorf("pgRepository.CreateWithEvent: %w", err)
+	}
+
+	const evtQ = `
+		INSERT INTO kyc_events (id, submission_id, event_type, payload, created_at)
+		VALUES ($1, $2, $3, $4, $5)`
+
+	if _, err = tx.Exec(ctx, evtQ,
+		event.ID, event.SubmissionID, event.EventType, payloadJSON, event.CreatedAt,
+	); err != nil {
+		return fmt.Errorf("pgRepository.CreateWithEvent: insert event: %w", err)
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return fmt.Errorf("pgRepository.CreateWithEvent: commit: %w", err)
+	}
+	return nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation
+}
+
+func marshalPayload(payload map[string]string) ([]byte, error) {
+	if len(payload) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal payload: %w", err)
+	}
+	return b, nil
+}

@@ -3,8 +3,9 @@ package observability_test
 import (
 	"testing"
 
-	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/onepiecepuracr-satod07/kycflow-api/internal/observability"
 )
 
 func TestNewMetrics_registersWithoutPanic(t *testing.T) {
