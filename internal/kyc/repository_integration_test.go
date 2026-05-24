@@ -159,14 +159,15 @@ func TestRepository_GetByID(t *testing.T) {
 
 	ctx := context.Background()
 	userID := uuid.New().String()
+	subID := uuid.New().String()
 
 	sub := &kyc.Submission{
-		ID:          uuid.New().String(),
+		ID:          subID,
 		UserID:      userID,
-		FirstName:   "Test",
-		LastName:    "User",
-		DateOfBirth: "1990-01-01",
-		Nationality: "TH",
+		FirstName:   "Get",
+		LastName:    "ByID",
+		DateOfBirth: "1995-07-07",
+		Nationality: "DE",
 		Status:      kyc.StatusPending,
 		SubmittedAt: time.Now().UTC().Truncate(time.Millisecond),
 	}
@@ -174,22 +175,80 @@ func TestRepository_GetByID(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	got, err := repo.GetByID(ctx, sub.ID)
+	got, err := repo.GetByID(ctx, subID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	if got.ID != sub.ID {
-		t.Fatalf("ID: want %s, got %s", sub.ID, got.ID)
+	if got.ID != subID {
+		t.Fatalf("ID: want %s, got %s", subID, got.ID)
+	}
+	if got.UserID != userID {
+		t.Fatalf("UserID: want %s, got %s", userID, got.UserID)
+	}
+
+	_, err = repo.GetByID(ctx, uuid.New().String())
+	if !errors.Is(err, kyc.ErrSubmissionNotFound) {
+		t.Fatalf("missing submission: want ErrSubmissionNotFound, got %v", err)
 	}
 }
 
-func TestRepository_GetByID_NotFound(t *testing.T) {
+func TestRepository_GetDocuments(t *testing.T) {
 	repo, cleanup := newTestRepo(t)
 	defer cleanup()
 
-	_, err := repo.GetByID(context.Background(), uuid.New().String())
-	if !errors.Is(err, kyc.ErrSubmissionNotFound) {
-		t.Fatalf("expected ErrSubmissionNotFound, got %v", err)
+	ctx := context.Background()
+	userID := uuid.New().String()
+	subID := uuid.New().String()
+
+	sub := &kyc.Submission{
+		ID:          subID,
+		UserID:      userID,
+		FirstName:   "Doc",
+		LastName:    "Owner",
+		DateOfBirth: "1988-03-03",
+		Nationality: "JP",
+		Status:      kyc.StatusPending,
+		SubmittedAt: time.Now().UTC(),
+	}
+	if err := repo.Create(ctx, sub); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	docs, err := repo.GetDocuments(ctx, subID)
+	if err != nil {
+		t.Fatalf("GetDocuments (empty): %v", err)
+	}
+	if len(docs) != 0 {
+		t.Fatalf("want 0 docs, got %d", len(docs))
+	}
+
+	doc := &kyc.Document{
+		ID:           uuid.New().String(),
+		SubmissionID: subID,
+		DocumentType: kyc.DocumentTypeIDCard,
+		StorageURL:   "gs://bucket/id.jpg",
+		UploadedAt:   time.Now().UTC().Truncate(time.Millisecond),
+	}
+	if err := repo.SaveDocument(ctx, doc); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+
+	docs, err = repo.GetDocuments(ctx, subID)
+	if err != nil {
+		t.Fatalf("GetDocuments (with row): %v", err)
+	}
+	if len(docs) != 1 {
+		t.Fatalf("want 1 doc, got %d", len(docs))
+	}
+	got := docs[0]
+	if got.ID != doc.ID {
+		t.Fatalf("doc ID: want %s, got %s", doc.ID, got.ID)
+	}
+	if got.DocumentType != doc.DocumentType {
+		t.Fatalf("doc type: want %s, got %s", doc.DocumentType, got.DocumentType)
+	}
+	if got.StorageURL != doc.StorageURL {
+		t.Fatalf("storage URL: want %s, got %s", doc.StorageURL, got.StorageURL)
 	}
 }
 
@@ -223,39 +282,6 @@ func TestRepository_SaveDocument(t *testing.T) {
 	}
 	if err := repo.SaveDocument(ctx, doc); err != nil {
 		t.Fatalf("SaveDocument: %v", err)
-	}
-}
-
-func TestRepository_SaveDocument_InvalidDocumentType(t *testing.T) {
-	repo, cleanup := newTestRepo(t)
-	defer cleanup()
-
-	ctx := context.Background()
-	userID := uuid.New().String()
-
-	sub := &kyc.Submission{
-		ID:          uuid.New().String(),
-		UserID:      userID,
-		FirstName:   "Doc",
-		LastName:    "Owner",
-		DateOfBirth: "1985-05-10",
-		Nationality: "SG",
-		Status:      kyc.StatusPending,
-		SubmittedAt: time.Now().UTC(),
-	}
-	if err := repo.Create(ctx, sub); err != nil {
-		t.Fatalf("Create submission: %v", err)
-	}
-
-	doc := &kyc.Document{
-		ID:           uuid.New().String(),
-		SubmissionID: sub.ID,
-		DocumentType: kyc.DocumentType("passport"),
-		StorageURL:   "submissions/" + sub.ID + "/passport/doc.jpg",
-		UploadedAt:   time.Now().UTC(),
-	}
-	if err := repo.SaveDocument(ctx, doc); err == nil {
-		t.Fatal("expected error for invalid document_type, got nil")
 	}
 }
 

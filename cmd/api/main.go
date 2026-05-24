@@ -122,8 +122,19 @@ func main() {
 		}
 	}()
 
+	cacheTTL := 5 * time.Minute
+	if v := os.Getenv("CACHE_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			logger.ErrorContext(ctx, "invalid CACHE_TTL", "value", v, "error", err)
+			os.Exit(1)
+		}
+		cacheTTL = d
+	}
+
 	kycRepo := kyc.NewRepository(pool)
-	kycSvc := kyc.NewService(kycRepo)
+	kycCache := kyc.NewRedisCache(redisClient, cacheTTL)
+	kycSvc := kyc.NewService(kycRepo, kycCache, kyc.NoopSigner{})
 	kycHandler := kyc.NewHandler(kycSvc, kycRepo, gcsStorage)
 
 	srv := &http.Server{

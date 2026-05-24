@@ -8,6 +8,24 @@ import (
 	"github.com/onepiecepuracr-satod07/kycflow-api/internal/kyc"
 )
 
+type noopCache struct{}
+
+func (noopCache) GetSubmissionStatus(_ context.Context, _ string) (kyc.SubmissionStatus, error) {
+	return "", kyc.ErrCacheMiss
+}
+func (noopCache) SetSubmissionStatus(_ context.Context, _ string, _ kyc.SubmissionStatus) error {
+	return nil
+}
+func (noopCache) InvalidateSubmissionStatus(_ context.Context, _ string) error { return nil }
+
+type noopSigner struct{}
+
+func (noopSigner) SignedURL(_ context.Context, p string) (string, error) { return p, nil }
+
+func newSvc(repo kyc.Repository) *kyc.Service {
+	return kyc.NewService(repo, noopCache{}, noopSigner{})
+}
+
 type fakeRepo struct {
 	submission       *kyc.Submission
 	createErr        error
@@ -55,6 +73,14 @@ func (f *fakeRepo) GetByID(_ context.Context, _ string) (*kyc.Submission, error)
 	return f.submission, nil
 }
 
+func (f *fakeRepo) GetDocuments(_ context.Context, _ string) ([]*kyc.Document, error) {
+	return nil, nil
+}
+
+func (f *fakeRepo) SaveDocument(_ context.Context, _ *kyc.Document) error {
+	return f.saveDocErr
+}
+
 func (f *fakeRepo) CreateWithEvent(_ context.Context, s *kyc.Submission, e *kyc.Event) error {
 	if f.createWithEvtErr != nil {
 		return f.createWithEvtErr
@@ -64,13 +90,9 @@ func (f *fakeRepo) CreateWithEvent(_ context.Context, s *kyc.Submission, e *kyc.
 	return nil
 }
 
-func (f *fakeRepo) SaveDocument(_ context.Context, _ *kyc.Document) error {
-	return f.saveDocErr
-}
-
 func TestService_CreateSubmission_Success(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := kyc.NewService(repo)
+	svc := newSvc(repo)
 
 	req := kyc.CreateSubmissionRequest{
 		UserID:      "user-1",
@@ -97,7 +119,7 @@ func TestService_CreateSubmission_Success(t *testing.T) {
 
 func TestService_CreateSubmission_DuplicateRejected(t *testing.T) {
 	repo := &fakeRepo{createWithEvtErr: kyc.ErrSubmissionAlreadyExists}
-	svc := kyc.NewService(repo)
+	svc := newSvc(repo)
 
 	req := kyc.CreateSubmissionRequest{
 		UserID:      "user-1",
@@ -123,7 +145,7 @@ func TestService_CreateSubmission_InvalidDateOfBirth(t *testing.T) {
 		{"non-date", "not-a-date"},
 		{"partial", "1990-01"},
 	}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,7 +166,7 @@ func TestService_CreateSubmission_InvalidDateOfBirth(t *testing.T) {
 
 func TestService_Transition_PendingToUnderReview(t *testing.T) {
 	sub := &kyc.Submission{Status: kyc.StatusPending}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	if err := svc.Transition(sub, kyc.StatusUnderReview); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -162,7 +184,7 @@ func TestService_Transition_InvalidFromPending(t *testing.T) {
 		{"pending to approved", kyc.StatusApproved},
 		{"pending to rejected", kyc.StatusRejected},
 	}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -177,7 +199,7 @@ func TestService_Transition_InvalidFromPending(t *testing.T) {
 
 func TestService_Transition_UnderReviewToApproved(t *testing.T) {
 	sub := &kyc.Submission{Status: kyc.StatusUnderReview}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	if err := svc.Transition(sub, kyc.StatusApproved); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -189,7 +211,7 @@ func TestService_Transition_UnderReviewToApproved(t *testing.T) {
 
 func TestService_Transition_UnderReviewToRejected(t *testing.T) {
 	sub := &kyc.Submission{Status: kyc.StatusUnderReview}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	if err := svc.Transition(sub, kyc.StatusRejected); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -201,7 +223,7 @@ func TestService_Transition_UnderReviewToRejected(t *testing.T) {
 
 func TestService_Transition_ApprovedIsTerminal(t *testing.T) {
 	targets := []kyc.SubmissionStatus{kyc.StatusPending, kyc.StatusUnderReview, kyc.StatusRejected}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	for _, to := range targets {
 		sub := &kyc.Submission{Status: kyc.StatusApproved}
@@ -213,7 +235,7 @@ func TestService_Transition_ApprovedIsTerminal(t *testing.T) {
 
 func TestService_Transition_RejectedIsTerminal(t *testing.T) {
 	targets := []kyc.SubmissionStatus{kyc.StatusPending, kyc.StatusUnderReview, kyc.StatusApproved}
-	svc := kyc.NewService(&fakeRepo{})
+	svc := newSvc(&fakeRepo{})
 
 	for _, to := range targets {
 		sub := &kyc.Submission{Status: kyc.StatusRejected}

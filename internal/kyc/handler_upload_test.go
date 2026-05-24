@@ -96,6 +96,10 @@ func (f *fakeSvc) CreateSubmission(_ context.Context, _ kyc.CreateSubmissionRequ
 	return nil, nil
 }
 
+func (f *fakeSvc) GetSubmission(_ context.Context, _, _ string) (*kyc.SubmissionDetail, error) {
+	return nil, nil
+}
+
 func newUploadHandler(docRepo kyc.DocumentRepositoryWriter, storage kyc.DocumentStorage) *kyc.Handler {
 	return kyc.NewHandler(&fakeSvc{}, docRepo, storage)
 }

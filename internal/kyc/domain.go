@@ -1,6 +1,7 @@
 package kyc
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -11,7 +12,18 @@ var (
 	ErrSubmissionNotFound      = errors.New("kyc submission not found")
 	ErrInvalidDateOfBirth      = errors.New("invalid date_of_birth")
 	ErrInvalidDocumentType     = errors.New("invalid document_type: must be id_card or selfie")
+	ErrForbidden               = errors.New("access forbidden")
 )
+
+type URLSigner interface {
+	SignedURL(ctx context.Context, objectPath string) (string, error)
+}
+
+type Cache interface {
+	GetSubmissionStatus(ctx context.Context, submissionID string) (SubmissionStatus, error)
+	SetSubmissionStatus(ctx context.Context, submissionID string, status SubmissionStatus) error
+	InvalidateSubmissionStatus(ctx context.Context, submissionID string) error
+}
 
 type SubmissionStatus string
 
@@ -70,6 +82,18 @@ type Document struct {
 	DocumentType DocumentType
 	StorageURL   string
 	UploadedAt   time.Time
+}
+
+type DocumentDetail struct {
+	ID           string
+	DocumentType string
+	SignedURL    string
+	UploadedAt   time.Time
+}
+
+type SubmissionDetail struct {
+	Submission *Submission
+	Documents  []*DocumentDetail
 }
 
 type CreateSubmissionRequest struct {

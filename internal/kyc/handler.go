@@ -12,6 +12,7 @@ import (
 
 type Servicer interface {
 	CreateSubmission(context.Context, CreateSubmissionRequest) (*Submission, error)
+	GetSubmission(ctx context.Context, submissionID, callerUserID string) (*SubmissionDetail, error)
 }
 
 type DocumentRepositoryWriter interface {
@@ -169,7 +170,72 @@ func (h *Handler) UploadDocument(c *gin.Context) {
 	})
 }
 
+type documentResponse struct {
+	DocumentID   string `json:"document_id"`
+	DocumentType string `json:"document_type"`
+	StorageURL   string `json:"storage_url"`
+	UploadedAt   string `json:"uploaded_at"`
+}
+
+type getSubmissionResponse struct {
+	SubmissionID string             `json:"submission_id"`
+	UserID       string             `json:"user_id"`
+	Status       string             `json:"status"`
+	FirstName    string             `json:"first_name"`
+	LastName     string             `json:"last_name"`
+	DateOfBirth  string             `json:"date_of_birth"`
+	Nationality  string             `json:"nationality"`
+	SubmittedAt  string             `json:"submitted_at"`
+	Documents    []documentResponse `json:"documents"`
+}
+
+func (h *Handler) GetSubmission(c *gin.Context) {
+	submissionID := c.Param("id")
+	callerUserID := c.GetString("user_id")
+	if callerUserID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing user_id"})
+		return
+	}
+
+	detail, err := h.svc.GetSubmission(c.Request.Context(), submissionID, callerUserID)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrSubmissionNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "submission not found"})
+		case errors.Is(err, ErrForbidden):
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		}
+		return
+	}
+
+	sub := detail.Submission
+	docs := make([]documentResponse, 0, len(detail.Documents))
+	for _, d := range detail.Documents {
+		docs = append(docs, documentResponse{
+			DocumentID:   d.ID,
+			DocumentType: d.DocumentType,
+			StorageURL:   d.SignedURL,
+			UploadedAt:   d.UploadedAt.Format(time.RFC3339),
+		})
+	}
+
+	c.JSON(http.StatusOK, getSubmissionResponse{
+		SubmissionID: sub.ID,
+		UserID:       sub.UserID,
+		Status:       string(sub.Status),
+		FirstName:    sub.FirstName,
+		LastName:     sub.LastName,
+		DateOfBirth:  sub.DateOfBirth,
+		Nationality:  sub.Nationality,
+		SubmittedAt:  sub.SubmittedAt.Format(time.RFC3339),
+		Documents:    docs,
+	})
+}
+
 func RegisterRoutes(rg *gin.RouterGroup, h *Handler) {
 	rg.POST("/submissions", h.CreateSubmission)
 	rg.POST("/submissions/:id/documents", h.UploadDocument)
+	rg.GET("/submissions/:id", h.GetSubmission)
 }

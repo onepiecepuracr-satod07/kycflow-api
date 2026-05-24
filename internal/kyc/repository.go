@@ -17,10 +17,11 @@ const pgUniqueViolation = "23505"
 type Repository interface {
 	Create(ctx context.Context, s *Submission) error
 	GetByUserID(ctx context.Context, userID string) (*Submission, error)
-	GetByID(ctx context.Context, id string) (*Submission, error)
+	GetByID(ctx context.Context, submissionID string) (*Submission, error)
+	GetDocuments(ctx context.Context, submissionID string) ([]*Document, error)
+	SaveDocument(ctx context.Context, doc *Document) error
 	CreateEvent(ctx context.Context, e *Event) error
 	CreateWithEvent(ctx context.Context, sub *Submission, event *Event) error
-	SaveDocument(ctx context.Context, doc *Document) error
 }
 
 type pgRepository struct {
@@ -79,7 +80,7 @@ func (r *pgRepository) GetByUserID(ctx context.Context, userID string) (*Submiss
 	return s, nil
 }
 
-func (r *pgRepository) GetByID(ctx context.Context, id string) (*Submission, error) {
+func (r *pgRepository) GetByID(ctx context.Context, submissionID string) (*Submission, error) {
 	const q = `
 		SELECT id, user_id, first_name, last_name, date_of_birth::text, nationality,
 		       status, submitted_at, reviewed_at, reviewer_note
@@ -87,7 +88,7 @@ func (r *pgRepository) GetByID(ctx context.Context, id string) (*Submission, err
 		WHERE id = $1
 		LIMIT 1`
 
-	row := r.pool.QueryRow(ctx, q, id)
+	row := r.pool.QueryRow(ctx, q, submissionID)
 	s := &Submission{}
 	var reviewedAt *time.Time
 	var reviewerNote *string
@@ -106,6 +107,35 @@ func (r *pgRepository) GetByID(ctx context.Context, id string) (*Submission, err
 	s.ReviewedAt = reviewedAt
 	s.ReviewerNote = reviewerNote
 	return s, nil
+}
+
+func (r *pgRepository) GetDocuments(ctx context.Context, submissionID string) ([]*Document, error) {
+	const q = `
+		SELECT id, submission_id, document_type, storage_url, uploaded_at
+		FROM kyc_documents
+		WHERE submission_id = $1
+		ORDER BY uploaded_at`
+
+	rows, err := r.pool.Query(ctx, q, submissionID)
+	if err != nil {
+		return nil, fmt.Errorf("pgRepository.GetDocuments: %w", err)
+	}
+	defer rows.Close()
+
+	var docs []*Document
+	for rows.Next() {
+		d := &Document{}
+		var docType string
+		if err := rows.Scan(&d.ID, &d.SubmissionID, &docType, &d.StorageURL, &d.UploadedAt); err != nil {
+			return nil, fmt.Errorf("pgRepository.GetDocuments: scan: %w", err)
+		}
+		d.DocumentType = DocumentType(docType)
+		docs = append(docs, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pgRepository.GetDocuments: rows: %w", err)
+	}
+	return docs, nil
 }
 
 func (r *pgRepository) SaveDocument(ctx context.Context, doc *Document) error {
